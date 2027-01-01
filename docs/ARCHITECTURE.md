@@ -81,7 +81,7 @@ RLS is enabled on every table. The pattern is:
 - **Anon (public website)** can only *select* the published or active rows listed in the README. On `contact_messages`, anon has an insert-only grant on five columns and no select.
 - Private tables and views are revoked from `anon` entirely.
 
-Storage (`004_storage.sql`): `public-media` is public to read through URL, and only admins can list or write. `student-photos` is admin-only for every operation and served by 30-minute signed URLs. Both buckets enforce MIME type and size limits.
+Storage (`server/storage.ts`): both Neon buckets are private. Files in `public-media` are served to anyone by the API; `student-photos` needs a 30-minute signed link. Only active admins can upload or delete, and the server checks type and size.
 
 These were tested against a local Postgres with Supabase-style roles. Anon and non-admin authenticated users get zero rows or permission errors on private data; attendance duplicates and future dates are rejected; completion, auto-revert and the activity log behave as described.
 
@@ -92,23 +92,23 @@ These were tested against a local Postgres with Supabase-style roles. Anon and n
 ### Data flow
 
 ```
-page component ──useQuery/useMutation──► services/*.ts ──supabase-js──► PostgREST / Storage / Auth
+page component ──useQuery/useMutation──► services/*.ts ──supabase-js──► /functions ──► Neon Data API / Object Storage / auth.* functions
 ```
 
-- **`services/`** is the only place that calls Supabase. Each function returns typed rows (`types/database.ts`) and throws on error via `unwrap()`.
+- **`services/`** is the only place that calls the API. Each function returns typed rows (`types/database.ts`) and throws on error via `unwrap()`.
 - **TanStack Query** caches results (30 s stale time, no refetch on focus, no polling). Mutations invalidate the related query keys: `students`, `student/:id`, `enrollments/:studentId`, `roster/:courseId`, `attendance-day`, `attendance-history`, `courses`, `course-options`, `dashboard`, `albums`, `album-images/:id`, `updates`, `instructors`, `stories`, `faqs`, `messages`, `settings`, `admins`, `audit`.
 - A global mutation error handler shows a friendly toast (`utils/errors.ts` maps Postgres codes such as 23505 and 23503 to plain language) unless the mutation handles its own errors.
 - **Validation:** zod schemas in `lib/validation/schemas.ts` mirror the database checks. Text is sanitised by `utils/sanitize.ts` before every write.
 
 ### Auth
 
-`hooks/useAuth.tsx` resolves the session to one of `loading | signed-out | not-admin | admin` by reading the user's active `admins` row. `ProtectedRoute` shows a "No admin access" screen for `not-admin`; `PublicOnlyRoute` keeps signed-in users away from the login screen. The password-recovery event leads to `/reset-password`.
+`hooks/useAuth.tsx` resolves the session to one of `loading | signed-out | not-admin | admin` by reading the user's active `admins` row. `ProtectedRoute` shows a "No admin access" screen for `not-admin`; `PublicOnlyRoute` keeps signed-in users away from the login screen. The server issues one-hour access tokens (ES256) and rotating refresh tokens; see `server/auth.ts` and `database/migrations/000_neon_auth.sql`.
 
 ### Routes (`routes/paths.ts`, every page lazy-loaded)
 
 | Path | Page |
 |---|---|
-| `/login`, `/forgot-password`, `/reset-password` | Auth screens |
+| `/login`, `/forgot-password` | Auth screens |
 | `/` | Dashboard |
 | `/students`, `/students/:id` | Student list (`?new=1`, `?status=`, `?course=`), profile |
 | `/courses` | Courses (`?q=`) |
@@ -143,11 +143,11 @@ Dark navy (`ink`), white surfaces, cyan "trace" and green "signal" accents. The 
 
 ## 5. Local scripts (`scripts/`)
 
-These run with the **service_role** key from `.env.restore` on the maintainer's computer only.
+These run with the owner connection string from `.env.restore` on the maintainer's computer only.
 
 - `backup-storage.mjs` downloads both buckets, skipping files already present at the same size.
 - `restore-from-json.mjs` reads the JSON backup, then:
-  - maps admins to existing Auth users by id or email,
+  - maps admins to existing logins by id or email,
   - upserts tables in dependency order, inserting albums without covers first,
   - re-applies enrollment and student statuses after attendance triggers have run,
   - optionally uploads the photo folder.

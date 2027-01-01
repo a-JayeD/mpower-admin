@@ -3,6 +3,7 @@ import type { Admin, AdminRole, SiteSettings } from '@/types/database';
 import type { GrantAdminValues, SettingsFormValues } from '@/lib/validation/schemas';
 import { IMAGE_PRESETS } from '@/lib/constants';
 import { sanitizeRecord } from '@/utils/sanitize';
+import { saveLogin } from './auth';
 import { unwrap } from './base';
 import { removeFiles, replaceImage } from './storage';
 
@@ -27,6 +28,7 @@ export async function listAdmins() {
 }
 
 export async function grantAdmin(values: GrantAdminValues) {
+  await saveLogin(values.email, values.password);
   return unwrap(
     await supabase.rpc('grant_admin', { p_email: values.email, p_full_name: values.full_name, p_role: values.role }),
   ) as Admin;

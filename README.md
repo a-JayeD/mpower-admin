@@ -2,15 +2,16 @@
 
 A private dashboard for running the M.Power Engineering training center: students, courses, enrollments, attendance with automatic course completion, and everything shown on the public website (news, gallery, instructors, success stories, FAQ, contact messages, site settings).
 
-It is a static React app hosted on **Cloudflare Pages (free)**, with **Supabase (free)** for the database, login and file storage. There is no server to rent, nothing to keep running, and no monthly cost on the free tiers.
+It is a static React app hosted on **Cloudflare Pages (free)**, with **Neon (free)** for the database and file storage. A small server layer in `functions/` handles logins and permissions. There is no server to rent, nothing to keep running, and no monthly cost on the free tiers.
 
 ```
-Browser ──► Cloudflare Pages (static files only)
-   │
-   └──────► Supabase: Postgres + Row Level Security, Auth, Storage
+Browser ──► Cloudflare Pages
+              ├─ static files
+              └─ /functions   logins, data API, photos
+                    └──────► Neon: Postgres + Row Level Security, Data API, Object Storage
 ```
 
-Every rule that protects data lives in the database (Row Level Security), so the browser only ever holds the public "anon" key. Someone who is not an active admin can't read student data even if they get hold of that key.
+Every rule that protects data lives in the database (Row Level Security), so someone who is not an active admin can't read student data, whatever they send to the server.
 
 ---
 
@@ -19,7 +20,7 @@ Every rule that protects data lives in the database (Row Level Security), so the
 1. [Features](#features)
 2. [Tech stack](#tech-stack)
 3. [Project structure](#project-structure)
-4. [Deployment: 21 steps](#deployment-21-steps)
+4. [Deployment](#deployment)
 5. [Daily use](#daily-use)
 6. [Backups and rebuilding](#backups-and-rebuilding)
 7. [Connecting the public website](#connecting-the-public-website)
@@ -59,7 +60,8 @@ More technical detail (schema, policies, routes, components) is in [`docs/ARCHIT
 | UI | React 18, TypeScript (strict), Vite 5, Tailwind CSS 3 |
 | Routing / data | React Router 6, TanStack Query 5 |
 | Forms | react-hook-form + zod (same rules in the browser as in the database checks) |
-| Backend | Supabase: Postgres 15+, Row Level Security, Auth (email + password), Storage |
+| Backend | Neon: Postgres 17, Row Level Security, Data API, Object Storage. Logins are handled by `server/auth.ts` (bcrypt, signed tokens) |
+| API client | supabase-js, used only as a client library for our own API |
 | Hosting | Cloudflare Pages (static) |
 
 Images are resized and re-encoded to WebP in the browser before upload: gallery photos 1600 px, thumbnails 480 px, portraits 600 px. This strips location data from phone photos and usually brings a 5 MB photo down to about 200–400 KB.
@@ -70,15 +72,18 @@ Images are resized and re-encoded to WebP in the browser before upload: gallery 
 
 ```
 mpower-admin/
-├── supabase/
-│   ├── migrations/            Run these in order in the SQL Editor
-│   │   ├── 001_schema.sql     Tables, enums, constraints, indexes
+├── database/
+│   ├── migrations/            Applied in order by `npm run migrate`
+│   │   ├── 000_neon_auth.sql            API roles, logins, sessions
+│   │   ├── 001_schema.sql               Tables, enums, constraints, indexes
 │   │   ├── 002_functions_triggers.sql   Completion logic, audit log, dashboard RPC
 │   │   ├── 003_rls_policies.sql         Row Level Security
-│   │   ├── 004_storage.sql              Buckets + storage policies
-│   │   └── 005_seed.sql                 Default site settings
+│   │   ├── 005_seed.sql                 Default site settings
+│   │   └── 006_public_site.sql          Slugs, About text, contact-form protection
 │   └── create_first_admin.sql
-├── scripts/                   Local-only maintenance (service key, never deployed)
+├── functions/                 Entry point of the API (Cloudflare Pages Function)
+├── server/                    API code: auth, data, photos
+├── scripts/                   Local-only maintenance (owner access, never deployed)
 │   ├── restore-from-json.mjs
 │   └── backup-storage.mjs
 ├── public/                    _headers (security headers), _redirects (SPA routing)
@@ -86,168 +91,48 @@ mpower-admin/
 │   ├── components/            ui/ layout/ dashboard/ students/ courses/ content/ gallery/ settings/
 │   ├── pages/                 One file per screen (lazy-loaded)
 │   ├── routes/                Paths, protected routes
-│   ├── services/              All Supabase calls live here
+│   ├── services/              All API calls live here
 │   ├── hooks/                 Auth, confirm dialogs, signed photos, reorder…
-│   ├── lib/                   Supabase client, constants, validation schemas
+│   ├── lib/                   API client, constants, validation schemas
 │   ├── types/                 Database row types
 │   └── utils/                 Dates (Bangladesh time), CSV, images, sanitising
-├── .env.example               Browser-safe variables
-└── .env.restore.example       Service key for local scripts (never commit)
+├── .env.example               Browser settings
+├── .dev.vars.example          Server secrets (names only)
+└── .env.restore.example       Owner access for local scripts (never commit)
 ```
 
 ---
 
-## Deployment: 21 steps
+## Deployment
 
-You need a computer with internet access, an email address, a free GitHub account and a free Cloudflare account. The whole setup takes about an hour.
+The live system is already set up. Use these steps to rebuild it from nothing. You need Node.js 22 or newer, Git, and free GitHub, Cloudflare and Neon accounts.
 
-### Part A: Prepare your computer
+### Neon
 
-**1. Install Node.js.** Download the LTS version (20 or newer) from <https://nodejs.org> and install it. Check it worked by running this in a terminal (Command Prompt / PowerShell on Windows):
+1. Create a project at <https://neon.com> in **AWS Singapore**, Postgres 17.
+2. Turn on the **Data API** for `neondb` with a custom provider. JWKS URL: `https://<your-admin-address>/.well-known/jwks.json`; audience: `mpower`; don't add the default grants or the auth schema. (Do this before step 3: it creates roles the migrations use.)
+3. `npm install`, copy `.env.restore.example` to `.env.restore`, fill in the owner connection string, and run `npm run migrate`.
+4. In the SQL Editor give the server its own restricted login: `alter role gateway with login password '<long random password>';`
+5. Run `database/create_first_admin.sql` with the owner's email and password filled in.
+6. Create two **private** storage buckets, `public-media` and `student-photos`, and a credential with `storage:read` and `storage:write`.
 
-```bash
-node -v    # v20.x or newer
-npm -v
-```
+### Cloudflare Pages
 
-**2. Install Git and get the code.** Install Git from <https://git-scm.com>. Unzip the project into a folder, open a terminal in that folder, and run:
+7. **Workers & Pages → Create → Pages → Connect to Git**, pick this repository. Build command `npm run build`, output directory `dist`.
+8. Under **Variables and Secrets** add `NODE_VERSION` = `22` and every name in `.dev.vars.example` as a **Secret**. `npm run new-jwt-key` creates the signing key. `DATABASE_URL` must use the `gateway` role, never the owner.
+9. Deploy, open the address and sign in.
 
-```bash
-git init
-git add .
-git commit -m "Initial import"
-```
+If the address of the dashboard changes, update the JWKS URL in Neon, and `VITE_API_URL` and `public/_headers` in the website project.
 
-**3. Install the project's packages.**
+### Administrators
 
-```bash
-npm install
-```
+- **Add someone:** Settings → Administrators → **Add administrator**. Enter their email and a password, and choose **Admin** or **Super admin**. They can change the password under **Settings → Your password**.
+- **Forgotten password:** a super admin adds the same email again with a new password. If the only super admin is locked out, run `database/create_first_admin.sql` in Neon. No emails are sent.
+- **Remove someone:** switch their **Access** off. It takes effect immediately and keeps their name on past records.
 
-### Part B: Create the database (Supabase)
+### Working on the code
 
-**4. Create a Supabase project.** Sign up at <https://supabase.com> → **New project**. Choose the region **Southeast Asia (Singapore)**, the closest to Bangladesh. Set a strong database password and store it in a password manager.
-
-**5. Copy the API details.** Go to **Project Settings → API** and note:
-- **Project URL**, for example `https://abcd1234.supabase.co`
-- **anon / public key** (this goes in the website build and is safe to expose)
-- **service_role key**. Keep this secret. It is only for the local backup/restore scripts and never goes into Cloudflare or a `VITE_` variable.
-
-**6. Run the migrations.** Open **SQL Editor → New query**. Paste the full contents of each file and click **Run**, one at a time, in this order:
-
-1. `supabase/migrations/001_schema.sql`
-2. `supabase/migrations/002_functions_triggers.sql`
-3. `supabase/migrations/003_rls_policies.sql`
-4. `supabase/migrations/004_storage.sql`
-5. `supabase/migrations/005_seed.sql`
-
-Each should end with "Success. No rows returned". Under **Storage** you should now see two buckets, `public-media` and `student-photos`.
-
-**7. Lock down sign-ups.** In **Authentication → Sign In / Providers**:
-- Turn **off** "Allow new users to sign up". Admins are created by hand, so nobody can register themselves.
-- Keep **Email** enabled and turn on "Confirm email".
-- Under **Authentication → Policies** (or Password settings), set the minimum password length to **10**.
-
-**8. Set the redirect URLs.** In **Authentication → URL Configuration**:
-- **Site URL**: `http://localhost:5173` for now. You'll change it in step 17.
-- **Redirect URLs**: add `http://localhost:5173/reset-password`.
-
-**9. Create the owner's login.** Go to **Authentication → Users → Add user → Create new user**. Enter the owner's email and a strong password, and tick **Auto Confirm User**.
-
-**10. Make that login a super admin.** Open `supabase/create_first_admin.sql` and replace `owner@example.com` with the email from step 9. Run it in the SQL Editor. The final `select` should show one row with `super_admin`.
-
-### Part C: Try it on your computer
-
-**11. Create your local settings file.** Copy `.env.example` to a new file called `.env.local` and fill in the values from step 5:
-
-```bash
-VITE_SUPABASE_URL=https://abcd1234.supabase.co
-VITE_SUPABASE_ANON_KEY=eyJhbGciOi...
-```
-
-`.env.local` is listed in `.gitignore`, so it is never committed.
-
-**12. Run it.**
-
-```bash
-npm run dev
-```
-
-Open <http://localhost:5173> and sign in with the owner account. Then add a course, add a student, enroll them, and take attendance for today. If everything works, stop the server with `Ctrl + C`, then run the production build once to make sure it succeeds:
-
-```bash
-npm run build
-```
-
-### Part D: Put it online (Cloudflare Pages)
-
-**13. Push the code to a private GitHub repository.** On GitHub choose **New repository**, set it to **Private**, and don't add a README. Then:
-
-```bash
-git remote add origin https://github.com/<you>/mpower-admin.git
-git branch -M main
-git push -u origin main
-```
-
-Check on GitHub that no `.env.local` or `.env.restore` file was uploaded.
-
-**14. Create the Pages project.** In the Cloudflare dashboard go to **Workers & Pages → Create → Pages → Connect to Git**, authorise GitHub, and pick the repository.
-
-**15. Enter the build settings.**
-
-| Setting | Value |
-|---|---|
-| Framework preset | Vite (or None) |
-| Build command | `npm run build` |
-| Build output directory | `dist` |
-| Root directory | *(leave empty)* |
-
-**16. Add the environment variables.** In the same screen, under **Environment variables**, add these for **both Production and Preview**:
-
-| Name | Value |
-|---|---|
-| `VITE_SUPABASE_URL` | your Project URL |
-| `VITE_SUPABASE_ANON_KEY` | your anon key |
-| `NODE_VERSION` | `20` |
-
-Click **Save and Deploy**. The first build takes 1–2 minutes and gives you an address such as `https://mpower-admin.pages.dev`.
-
-**17. Tell Supabase the live address.** Back in **Supabase → Authentication → URL Configuration**:
-- Set the **Site URL** to your live address, e.g. `https://mpower-admin.pages.dev`.
-- Add `https://mpower-admin.pages.dev/reset-password` to the **Redirect URLs**. Keep the localhost entry if you still develop locally.
-
-Open the live address, sign in, and try **Forgot password** once to confirm the email link opens the reset page.
-
-**18. Optional: use your own domain.** Under **Pages project → Custom domains**, add for example `admin.mpowerengineering.com` and follow the DNS instructions. Then repeat step 17 with the new domain.
-
-> If you ever give Supabase a custom domain as well, add it to `img-src` and `connect-src` in `public/_headers`.
-
-**19. Set up email for password resets (recommended).** Supabase's built-in email sender is meant for testing and only allows a few messages per hour. For reliable reset emails, go to **Authentication → Emails → SMTP Settings** and enter the details from a free SMTP provider (for example Brevo or Resend's free plan) or your domain's mailbox. You can also edit the "Reset password" email template there.
-
-### Part E: Running it day to day
-
-**20. Add the other administrators.**
-1. In Supabase, go to **Authentication → Users → Add user**, enter their email and a temporary password, and tick **Auto Confirm**.
-2. In the dashboard, go to **Settings → Administrators → Add administrator** and enter the same email. Choose **Admin**, or **Super admin** if they should manage other admins.
-3. Ask them to change their password under **Settings → Your password** after the first login.
-
-To remove someone, switch their **Access** off. This takes effect immediately and keeps their name on past records. Nobody can change their own role or remove their own access.
-
-**21. Back up, and know how to rebuild.** Every week, open **Backup & export → Download full backup** and keep the JSON file somewhere private. Once a month, also back up the photos (see below). If the Supabase project is ever lost, or you move to a new account:
-
-1. Repeat steps 4–8 on the new project (create it, run the migrations, set the auth settings).
-2. Create logins for the admins in **Authentication → Users**, using the same emails as before.
-3. On your computer, copy `.env.restore.example` to `.env.restore` and fill in the **new** project's URL and service_role key.
-4. Check the file first, then restore it (add `--media=` to restore photos too):
-
-   ```bash
-   npm run restore -- path/to/mpower-backup-2026-10-01.json --dry-run
-   npm run restore -- path/to/mpower-backup-2026-10-01.json --media=backups/storage/2026-10-01
-   ```
-
-5. Update `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in Cloudflare (step 16), then **Deployments → Retry deployment**.
-6. Repeat step 17 for the new project.
-7. **Delete `.env.restore`.**
+`npm run dev` with `VITE_API_URL=https://mpower-admin.pages.dev` in `.env.local` edits the interface against the **live** data. `npm run preview:full` also runs the server code, using `.dev.vars`.
 
 ---
 
@@ -283,13 +168,14 @@ Notes on restoring:
 - Passwords are never in a backup. Create the admins' logins first; the script matches them by **email** and re-links their history. Admins without a login are skipped with a warning, and their past actions stay in the log without the link.
 - The restore runs without a signed-in user, so it does **not** add entries to the activity log. Past activity-log entries are restored as they were.
 - `updated_at` timestamps become the time of the restore.
+- To rebuild on a new database, follow [Deployment](#deployment), create the admins' logins with their old emails, then run the restore. Use `--dry-run` first, and delete `.env.restore` afterwards.
 - The `backups/` folder and `*.backup.json` files are in `.gitignore`. Backups contain phone numbers and addresses, so keep them private.
 
 ---
 
 ## Connecting the public website
 
-The public site can use the same Supabase project with the **anon key**. Row Level Security already allows visitors to read only:
+The public site calls this dashboard's API (`VITE_API_URL`) without signing in. Row Level Security allows visitors to read only:
 
 - courses with status Active or Upcoming
 - published gallery albums and their images
@@ -297,17 +183,9 @@ The public site can use the same Supabase project with the **anon key**. Row Lev
 - active instructors, published success stories, published FAQs
 - site settings
 
-Image URLs for `public-media` paths can be built with:
+Images are at `/storage/v1/object/public/public-media/<path>`.
 
-```js
-supabase.storage.from('public-media').getPublicUrl(path).data.publicUrl
-```
-
-**Contact form:** visitors may insert `name`, `phone`, `email`, `subject` and `message`, and nothing else. They can't read messages back, so **do not chain `.select()`** after the insert:
-
-```js
-const { error } = await supabase.from('contact_messages').insert({ name, phone, email, subject, message });
-```
+**Contact form:** visitors may insert `name`, `phone`, `email`, `subject` and `message`, and nothing else. They can't read messages back. Repeats and bursts are rejected.
 
 Student, attendance, enrollment, admin and audit tables are never readable without an admin login.
 
@@ -316,12 +194,13 @@ Student, attendance, enrollment, admin and audit tables are never readable witho
 ## Security model
 
 - **Row Level Security on every table.** Access requires a row in `admins` with `is_active = true` for the signed-in user (`is_admin()`). Being logged in is not enough.
-- **No secrets in the browser.** Only the anon key is shipped. The service_role key is used only by the local scripts and is never committed (`.env.restore` is git-ignored).
-- **Sign-ups disabled.** Admin logins are created in the Supabase dashboard.
+- **No secrets in the browser.** Server secrets live only in Cloudflare. The server connects as `gateway`, a database role that can't read any table directly.
+- **Login protection.** Passwords are bcrypt hashes. Repeated wrong passwords are blocked for 15 minutes. Changing a password signs out other devices.
+- **No sign-ups.** Only super admins can create logins.
 - **Database-enforced rules.** Unique attendance per enrollment and date. No future attendance. One enrollment per student and course. Value ranges and text lengths are checked. A course with enrollments can't be deleted.
 - **Tamper-proof activity log**, written by triggers. Admins can read it, but nobody can edit or delete it through the API. It stores which fields changed, not their contents.
 - **Private student photos**, served through signed links that expire after 30 minutes.
-- **Uploads checked twice.** The browser checks the file signature, type and size (15 MB source limit, ≤1.5 MB after compression). The storage buckets enforce type and size limits as well (2 MB / 1 MB).
+- **Uploads checked twice.** The browser checks the file signature, type and size (15 MB source limit, ≤1.5 MB after compression). The server checks the type and size again (2 MB / 1 MB).
 - **Text sanitised.** HTML tags and control characters are stripped before saving, and React escapes everything on display. CSV exports neutralise spreadsheet formulas.
 - **HTTP security headers** in `public/_headers`: a strict Content Security Policy, no framing, HSTS, nosniff, and a restrictive Permissions-Policy.
 
@@ -331,10 +210,11 @@ Student, attendance, enrollment, admin and audit tables are never readable witho
 
 | Limit (free plan) | What this app does |
 |---|---|
-| Supabase database 500 MB | Text rows are tiny. 1,000 students with years of attendance is still only a few MB. |
-| Supabase storage 1 GB | Photos are compressed to roughly 150–400 KB plus a ~30 KB thumbnail, so about 2,500+ gallery photos fit. The album page shows each album's size. |
-| Supabase bandwidth | Thumbnails in lists, lazy-loaded images, long browser caching. |
-| Supabase pauses inactive projects | Free projects pause after about a week with no activity. Normal daily use prevents this; if it happens, click **Restore** in the Supabase dashboard. |
+| Neon database | Text rows are tiny. 1,000 students with years of attendance is still only a few MB. |
+| Neon storage | Photos are compressed to roughly 150–400 KB plus a ~30 KB thumbnail. The album page shows each album's size. |
+| Bandwidth | Thumbnails in lists, lazy-loaded images, long browser caching. |
+| Idle database | Neon sleeps when unused and wakes by itself on the next visit, so the first page can take a second longer. |
+| Cloudflare Functions (100,000 requests a day) | Every data request and uncached photo counts as one. |
 | Cloudflare Pages builds | Only rebuilt when you push code. |
 
 The dashboard loads in one database call. Nothing polls in the background, and pages refetch only after you change something.
@@ -345,10 +225,9 @@ The dashboard loads in one database call. Nothing polls in the background, and p
 
 | Problem | Fix |
 |---|---|
-| Blank page with "Missing environment variable…" | The `VITE_` variables are missing in `.env.local` or Cloudflare. Add them and redeploy (Vite bakes them in at build time). |
-| Signed in but see "No admin access" | That login has no active row in `admins`. Run `create_first_admin.sql` or add them in Settings → Administrators. |
-| Password-reset link opens the login page or an error | Add `<your-site>/reset-password` to Supabase Redirect URLs (step 17). Links expire after one use. |
-| Reset emails never arrive | The built-in email limit was hit. Set up SMTP (step 19). |
+| Every sign-in fails with "The server could not complete the request" | A server secret is missing or wrong in Cloudflare (Variables and Secrets). Fix it and redeploy. |
+| Signed in but see "No admin access" | That login has no active row in `admins`. Run `database/create_first_admin.sql` or add them in Settings → Administrators. |
+| Forgotten password | See [Administrators](#administrators). |
 | Refreshing a page gives 404 on Cloudflare | `public/_redirects` must be in the deployed `dist/`. It is copied automatically by `npm run build`. |
 | "Cannot find module @rollup/rollup-…" during `npm run build` | A known npm bug with optional packages. Delete `node_modules` and `package-lock.json`, then run `npm install` again. |
 | Upload fails with "Payload too large" | The image is still over the bucket limit after compression. Try a smaller original. |
@@ -359,5 +238,5 @@ The dashboard loads in one database call. Nothing polls in the background, and p
 ## Updating the system
 
 - **Code changes:** commit and push to `main`. Cloudflare rebuilds and deploys automatically. Pushes to other branches get a separate preview URL.
-- **Database changes:** add a new numbered file, e.g. `supabase/migrations/006_….sql`, and run it in the SQL Editor. Never edit migrations that have already been run on the live project. Keep `src/types/database.ts` in step with any table changes.
+- **Database changes:** add a new numbered file, e.g. `database/migrations/007_….sql`, and apply it with `npm run migrate -- 007_….sql`. Never edit migrations that have already been run on the live project. Keep `src/types/database.ts` in step with any table changes.
 - **Type check:** `npm run typecheck`.

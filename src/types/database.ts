@@ -198,6 +198,9 @@ export interface SiteSettings extends Row {
   messenger_url: string;
   youtube_url: string;
   google_maps_url: string;
+  map_embed_url: string;
+  about_en: string;
+  about_bn: string;
   address_en: string;
   address_bn: string;
   opening_hours_en: string;

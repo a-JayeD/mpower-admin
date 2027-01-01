@@ -51,7 +51,7 @@ export default function BackupPage() {
 
   return (
     <>
-      <PageHeader title="Backup & export" description="Download your data regularly. The free Supabase plan does not keep automatic backups you can restore yourself." />
+      <PageHeader title="Backup & export" description="Download your data regularly. The free Neon plan only keeps a few hours of history." />
       <div className="space-y-6">
         <Panel>
           <PanelHeader title="Spreadsheet exports" description="CSV files open in Excel or Google Sheets. Bangla text is preserved." />
@@ -84,7 +84,7 @@ export default function BackupPage() {
         </Panel>
 
         <Panel>
-          <PanelHeader title="Full database backup" description="One JSON file with every table. Use it to rebuild the system on a new Supabase project." />
+          <PanelHeader title="Full database backup" description="One JSON file with every table. Use it to rebuild the system on a new Neon database." />
           <div className="space-y-4 p-4 sm:p-5">
             <BackupNotes />
             <div className="flex flex-wrap items-center gap-3">
@@ -108,7 +108,7 @@ function BackupNotes() {
   return (
     <ul className="list-disc space-y-1 pl-5 text-sm text-slate-600">
       <li>Store backups somewhere safe and private, such as a password-protected Google Drive folder. They contain student phone numbers and addresses.</li>
-      <li>Photos are not inside this file. Download them from Supabase → Storage when you need a complete copy (see the README).</li>
+      <li>Photos are not inside this file. Download them with the backup:storage script when you need a complete copy (see the README).</li>
       <li>A weekly backup is a good habit; more often during admission season.</li>
     </ul>
   );

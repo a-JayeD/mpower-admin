@@ -6,17 +6,16 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'Enter your password'),
 });
 
-export const forgotPasswordSchema = z.object({
-  email: z.string().trim().email('Enter a valid email address'),
-});
+const newPassword = z
+  .string()
+  .min(10, 'Use at least 10 characters')
+  .max(72, 'Use at most 72 characters')
+  .regex(/[A-Za-z]/, 'Include at least one letter')
+  .regex(/[0-9]/, 'Include at least one number');
 
 export const resetPasswordSchema = z
   .object({
-    password: z
-      .string()
-      .min(10, 'Use at least 10 characters')
-      .regex(/[A-Za-z]/, 'Include at least one letter')
-      .regex(/[0-9]/, 'Include at least one number'),
+    password: newPassword,
     confirm: z.string(),
   })
   .refine((v) => v.password === v.confirm, { path: ['confirm'], message: 'Passwords do not match' });
@@ -127,6 +126,11 @@ export const settingsSchema = z.object({
   messenger_url: optionalUrl,
   youtube_url: optionalUrl,
   google_maps_url: optionalUrl,
+  map_embed_url: z.string().trim()
+    .transform((v) => (v.match(/src="([^"]+)"/)?.[1] ?? v).replace(/&amp;/g, '&')) // the whole <iframe> code may be pasted
+    .pipe(z.string().max(1000).startsWith('https://www.google.com/maps/embed?', 'Use Google Maps → Share → Embed a map').or(z.literal(''))),
+  about_en: text(5000),
+  about_bn: text(5000),
   address_en: text(500),
   address_bn: text(500),
   opening_hours_en: text(300),
@@ -144,6 +148,7 @@ export type SettingsFormValues = z.infer<typeof settingsSchema>;
 export const grantAdminSchema = z.object({
   email: z.string().trim().email('Enter a valid email address'),
   full_name: text(120),
+  password: newPassword,
   role: z.enum(['admin', 'super_admin']),
 });
 export type GrantAdminValues = z.infer<typeof grantAdminSchema>;

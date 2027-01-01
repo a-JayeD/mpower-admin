@@ -1,22 +1,23 @@
 #!/usr/bin/env node
 /**
  * Restore a full JSON backup (Backup & export → "Download full backup")
- * into a Supabase project whose migrations have already been run.
+ * into a Neon database whose migrations have already been run.
+ * Backups made while the system still ran on Supabase work too.
  *
  *   npm run restore -- backups/mpower-backup-2026-10-01.json
  *   npm run restore -- backup.json --media=backups/storage/2026-10-01   (also upload photos)
  *   npm run restore -- backup.json --dry-run                           (check only, write nothing)
  *
- * Safe to run more than once: rows are upserted by id.
- * Needs SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (see .env.restore.example).
+ * Safe to run more than once: rows are upserted by id, all in one transaction.
+ * Needs DATABASE_URL, plus STORAGE_* for --media (see .env.restore.example).
  *
- * Administrators: a backup cannot contain passwords. Before restoring into a NEW
- * project, create each admin's login in Supabase → Authentication with the same
- * email. The script matches admins by email and re-links all their history.
+ * Administrators: a backup cannot contain passwords. Create each admin's login
+ * first (Settings → Administrators) with the same email. The script matches
+ * admins by email and re-links all their history.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, sep } from 'node:path';
-import { adminClient, BUCKETS, chunk, confirm, fail, parseArgs } from './_shared.mjs';
+import { BUCKETS, chunk, confirm, database, fail, parseArgs, storage } from './_shared.mjs';
 
 const args = parseArgs();
 const file = args._[0];
@@ -34,24 +35,18 @@ if (backup?.app !== 'mpower-admin' || !backup.tables) fail('This is not an M.Pow
 if (backup.version !== 1) fail(`Unsupported backup version ${backup.version}.`);
 
 const T = (name) => backup.tables[name] ?? [];
-const supabase = adminClient();
+const sql = database();
 
 console.log(`\nBackup from ${backup.exported_at}`);
 for (const [name, rows] of Object.entries(backup.tables)) console.log(`  ${name.padEnd(18)} ${rows.length}`);
-console.log(`\nTarget: ${process.env.SUPABASE_URL}${dryRun ? '  (dry run)' : ''}`);
+console.log(`\nTarget: ${new URL(process.env.DATABASE_URL).host}${dryRun ? '  (dry run)' : ''}`);
 
-/* ---------- 1. Map administrators onto logins that exist in this project ---------- */
-const authUsers = [];
-for (let page = 1; ; page++) {
-  const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
-  if (error) fail(`Could not list Auth users: ${error.message}`);
-  authUsers.push(...data.users);
-  if (data.users.length < 1000) break;
-}
+/* ---------- 1. Map administrators onto logins that exist in this database ---------- */
+const authUsers = await sql.query('select id, email from auth.users');
 const byId = new Map(authUsers.map((u) => [u.id, u]));
 const byEmail = new Map(authUsers.map((u) => [u.email?.toLowerCase(), u]));
 
-/** old admin id → id in this project (or null when the login does not exist) */
+/** old admin id → id in this database (or null when the login does not exist) */
 const adminMap = new Map();
 const admins = [];
 for (const a of T('admins')) {
@@ -63,24 +58,29 @@ for (const a of T('admins')) {
 const mapAdmin = (id) => (id ? adminMap.get(id) ?? null : null);
 
 if (!admins.some((a) => a.is_active && a.role === 'super_admin')) {
-  console.warn('  ! No active super admin will exist after restore. Run supabase/create_first_admin.sql afterwards.');
+  console.warn('  ! No active super admin will exist after restore. Run database/create_first_admin.sql afterwards.');
 }
 
 if (dryRun) {
   console.log('\nDry run finished. Nothing was written.');
   process.exit(0);
 }
-if (!args.yes && !(await confirm('\nRows with the same id will be OVERWRITTEN in the target project.'))) fail('Cancelled.');
+if (!args.yes && !(await confirm('\nRows with the same id will be OVERWRITTEN in the target database.'))) fail('Cancelled.');
 
-/* ---------- 2. Write tables in dependency order ---------- */
-async function upsert(table, rows) {
-  let n = 0;
+/* ---------- 2. Write tables in dependency order, in one transaction ---------- */
+const queries = [];
+function upsert(table, rows) {
+  if (!rows.length) return;
+  // Only the columns present in the backup are written, so older backups work too.
+  const cols = [...new Set(rows.flatMap(Object.keys))].map((c) => `"${c.replace(/"/g, '')}"`);
   for (const part of chunk(rows)) {
-    const { error } = await supabase.from(table).upsert(part, { onConflict: 'id' });
-    if (error) fail(`${table}: ${error.message}${error.details ? ` (${error.details})` : ''}`);
-    n += part.length;
+    queries.push(sql.query(
+      `insert into public.${table} (${cols.join(', ')})
+       select ${cols.join(', ')} from jsonb_populate_recordset(null::public.${table}, $1::jsonb)
+       on conflict (id) do update set ${cols.map((c) => `${c} = excluded.${c}`).join(', ')}`,
+      [JSON.stringify(part)],
+    ));
   }
-  console.log(`  ✔ ${table.padEnd(18)} ${n}`);
 }
 
 console.log('\nRestoring…');
@@ -88,35 +88,38 @@ console.log('\nRestoring…');
 // The settings table holds exactly one row: replace whatever the seed created.
 const settings = T('site_settings')[0];
 if (settings) {
-  const { error } = await supabase.from('site_settings').delete().neq('id', settings.id);
-  if (error) fail(`site_settings: ${error.message}`);
-  await upsert('site_settings', [settings]);
+  queries.push(sql.query('delete from public.site_settings where id <> $1', [settings.id]));
+  upsert('site_settings', [settings]);
 }
 
-await upsert('admins', admins);
-await upsert('courses', T('courses'));
-await upsert('students', T('students').map((s) => ({ ...s, created_by: mapAdmin(s.created_by) })));
-await upsert('student_courses', T('student_courses'));
-await upsert('attendance', T('attendance').map((r) => ({ ...r, marked_by: mapAdmin(r.marked_by) })));
+upsert('admins', admins);
+upsert('courses', T('courses'));
+upsert('students', T('students').map((s) => ({ ...s, created_by: mapAdmin(s.created_by) })));
+upsert('student_courses', T('student_courses'));
+upsert('attendance', T('attendance').map((r) => ({ ...r, marked_by: mapAdmin(r.marked_by) })));
 
 // Albums and images reference each other: albums first without a cover, then images, then covers.
-await upsert('gallery_albums', T('gallery_albums').map((a) => ({ ...a, cover_image_id: null })));
-await upsert('gallery_images', T('gallery_images'));
-for (const a of T('gallery_albums').filter((x) => x.cover_image_id)) {
-  const { error } = await supabase.from('gallery_albums').update({ cover_image_id: a.cover_image_id }).eq('id', a.id);
-  if (error) console.warn(`  ! cover for album ${a.title_en}: ${error.message}`);
-}
+upsert('gallery_albums', T('gallery_albums').map((a) => ({ ...a, cover_image_id: null })));
+upsert('gallery_images', T('gallery_images'));
+upsert('gallery_albums', T('gallery_albums'));
 
-await upsert('updates', T('updates').map((u) => ({ ...u, created_by: mapAdmin(u.created_by) })));
-await upsert('instructors', T('instructors'));
-await upsert('success_stories', T('success_stories'));
-await upsert('faqs', T('faqs'));
-await upsert('contact_messages', T('contact_messages'));
-await upsert('audit_logs', T('audit_logs').map((l) => ({ ...l, admin_id: mapAdmin(l.admin_id) })));
+upsert('updates', T('updates').map((u) => ({ ...u, created_by: mapAdmin(u.created_by) })));
+upsert('instructors', T('instructors'));
+upsert('success_stories', T('success_stories'));
+upsert('faqs', T('faqs'));
+upsert('contact_messages', T('contact_messages'));
+upsert('audit_logs', T('audit_logs').map((l) => ({ ...l, admin_id: mapAdmin(l.admin_id) })));
 
 /* ---------- 3. Re-apply statuses the database recalculated while attendance was inserted ---------- */
-await upsert('student_courses', T('student_courses'));
-await upsert('students', T('students').map((s) => ({ ...s, created_by: mapAdmin(s.created_by) })));
+upsert('student_courses', T('student_courses'));
+upsert('students', T('students').map((s) => ({ ...s, created_by: mapAdmin(s.created_by) })));
+
+try {
+  await sql.transaction(queries);
+} catch (e) {
+  fail(`Nothing was changed. ${e.table ? `${e.table}: ` : ''}${e.message}${e.detail ? ` (${e.detail})` : ''}`);
+}
+console.log('  ✔ database');
 
 /* ---------- 4. Optional: upload photos ---------- */
 if (typeof args.media === 'string') {
@@ -125,6 +128,7 @@ if (typeof args.media === 'string') {
     const p = join(dir, n);
     return statSync(p).isDirectory() ? walk(p) : [p];
   });
+  const store = storage();
   console.log('\nUploading photos…');
   for (const bucket of BUCKETS) {
     const root = join(args.media, bucket);
@@ -132,15 +136,14 @@ if (typeof args.media === 'string') {
     let ok = 0;
     for (const path of walk(root)) {
       const key = relative(root, path).split(sep).join('/');
-      const { error } = await supabase.storage.from(bucket).upload(key, readFileSync(path), {
-        upsert: true, cacheControl: '31536000', contentType: types[extname(path).toLowerCase()] ?? 'application/octet-stream',
-      });
-      if (error) console.warn(`  ! ${bucket}/${key}: ${error.message}`);
-      else ok++;
+      try {
+        await store.put(bucket, key, readFileSync(path), types[extname(path).toLowerCase()] ?? 'application/octet-stream');
+        ok++;
+      } catch (e) { console.warn(`  ! ${bucket}/${e.message}`); }
     }
     console.log(`  ✔ ${bucket.padEnd(18)} ${ok}`);
   }
 }
 
 console.log('\n✔ Restore complete. Sign in to the dashboard and spot-check a few students and albums.');
-console.log('  Delete .env.restore now: it contains the service_role key.\n');
+console.log('  Delete .env.restore now: it contains the owner connection string.\n');

@@ -21,6 +21,5 @@ export function friendlyError(err: unknown): string {
     return 'Cannot reach the server. Check the internet connection and try again.';
   }
   if (msg.includes('Invalid login credentials')) return 'Email or password is incorrect.';
-  if (msg.includes('Email not confirmed')) return 'This email has not been confirmed yet.';
   return msg || 'Something went wrong. Try again.';
 }

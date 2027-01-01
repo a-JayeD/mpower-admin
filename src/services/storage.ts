@@ -29,8 +29,10 @@ export async function uploadImage(
 export async function removeFiles(bucket: Bucket, paths: Array<string | null | undefined>): Promise<void> {
   const clean = paths.filter((p): p is string => Boolean(p));
   if (!clean.length) return;
-  const { error } = await supabase.storage.from(bucket).remove(clean);
-  if (error) throw error;
+  for (let i = 0; i < clean.length; i += 40) { // the API deletes up to 40 files per request
+    const { error } = await supabase.storage.from(bucket).remove(clean.slice(i, i + 40));
+    if (error) throw error;
+  }
 }
 
 export function publicUrl(path: string | null | undefined): string | null {

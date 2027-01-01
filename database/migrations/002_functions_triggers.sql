@@ -267,7 +267,7 @@ end $$;
 create trigger admins_guard before update on public.admins
   for each row execute function public.admins_guard();
 
--- Grant dashboard access to an existing Supabase Auth user (super admin only).
+-- Grant dashboard access to an existing login (super admin only).
 create or replace function public.grant_admin(
   p_email text, p_full_name text default '', p_role public.admin_role default 'admin'
 ) returns public.admins
@@ -282,7 +282,7 @@ begin
 
   select u.id into v_user_id from auth.users u where lower(u.email) = lower(btrim(p_email));
   if v_user_id is null then
-    raise exception 'No login exists for %. Create the user in Supabase → Authentication first.', p_email
+    raise exception 'No login exists for %.', p_email
       using errcode = 'P0002';
   end if;
 

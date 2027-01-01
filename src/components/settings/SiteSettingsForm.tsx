@@ -87,6 +87,11 @@ export function SiteSettingsForm({ settings }: { settings: SiteSettings }) {
           {text('messenger_url', 'Messenger link', { type: 'url' })}
           {text('youtube_url', 'YouTube channel', { type: 'url' })}
           {text('google_maps_url', 'Google Maps link', { type: 'url' })}
+          {text('map_embed_url', 'Map on the contact page', { wide: true, hint: 'Google Maps → Share → Embed a map → Copy HTML' })}
+        </Section>
+        <Section title="About page">
+          {text('about_en', 'About the center (English)', { area: true })}
+          {text('about_bn', 'প্রতিষ্ঠান সম্পর্কে (বাংলা)', { area: true, bn: true })}
         </Section>
         <Section title="Home page">
           {text('hero_title_en', 'Hero title (English)')}

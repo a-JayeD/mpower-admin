@@ -1,6 +1,6 @@
 -- =====================================================================
 -- M.Power Engineering Admin  ·  001  Schema (tables, enums, indexes)
--- Run files 001 → 005 in order in the Supabase SQL Editor.
+-- Run files 000 → 006 in order in the Neon SQL Editor.
 -- =====================================================================
 
 create extension if not exists pgcrypto;
@@ -16,7 +16,7 @@ create type public.message_status    as enum ('new', 'read', 'replied', 'archive
 create type public.album_category    as enum ('training', 'industrial_visit', 'workshop', 'event', 'students', 'facilities', 'other');
 
 -- ---------- Administrators -------------------------------------------
--- One row per Supabase Auth user who is allowed into the dashboard.
+-- One row per login (auth.users) who is allowed into the dashboard.
 create table public.admins (
   id          uuid primary key references auth.users (id) on delete cascade,
   email       text not null unique,

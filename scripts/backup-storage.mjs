@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Download every photo from Supabase Storage to your computer.
+ * Download every photo from Neon Object Storage to your computer.
  *
  *   npm run backup:storage                      → backups/storage/<date>/
  *   npm run backup:storage -- --out=D:/mpower   → custom folder
@@ -9,12 +9,12 @@
  */
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { adminClient, BUCKETS, listAllFiles, parseArgs } from './_shared.mjs';
+import { BUCKETS, parseArgs, storage } from './_shared.mjs';
 
 const args = parseArgs();
 const today = new Date().toISOString().slice(0, 10);
 const outDir = typeof args.out === 'string' ? args.out : join('backups', 'storage', today);
-const supabase = adminClient();
+const store = storage();
 
 let downloaded = 0;
 let skipped = 0;
@@ -22,14 +22,13 @@ let failed = 0;
 let bytes = 0;
 
 for (const bucket of BUCKETS) {
-  const files = await listAllFiles(supabase, bucket);
+  const files = await store.list(bucket);
   console.log(`${bucket}: ${files.length} files`);
   for (const [i, { path, size }] of files.entries()) {
     const target = join(outDir, bucket, ...path.split('/'));
     if (existsSync(target) && statSync(target).size === size) { skipped++; continue; }
-    const { data, error } = await supabase.storage.from(bucket).download(path);
-    if (error) { failed++; console.warn(`  ! ${path}: ${error.message}`); continue; }
-    const buf = Buffer.from(await data.arrayBuffer());
+    let buf;
+    try { buf = await store.get(bucket, path); } catch (e) { failed++; console.warn(`  ! ${e.message}`); continue; }
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, buf);
     downloaded++;

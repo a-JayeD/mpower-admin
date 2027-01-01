@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "include": ["/auth/v1/*", "/rest/v1/*", "/storage/v1/*", "/.well-known/jwks.json"],
+  "exclude": []
+}

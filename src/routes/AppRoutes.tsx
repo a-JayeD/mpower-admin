@@ -7,7 +7,6 @@ import { paths } from './paths';
 
 // Code-split every admin page so the login screen loads instantly.
 const ForgotPasswordPage = lazy(() => import('@/pages/auth/ForgotPasswordPage'));
-const ResetPasswordPage = lazy(() => import('@/pages/auth/ResetPasswordPage'));
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'));
 const StudentsPage = lazy(() => import('@/pages/students/StudentsPage'));
 const StudentDetailPage = lazy(() => import('@/pages/students/StudentDetailPage'));
@@ -33,8 +32,6 @@ export function AppRoutes() {
         <Route path={paths.login} element={<LoginPage />} />
         <Route path={paths.forgotPassword} element={<ForgotPasswordPage />} />
       </Route>
-      {/* Reachable while the recovery session is active */}
-      <Route path={paths.resetPassword} element={<ResetPasswordPage />} />
 
       <Route element={<ProtectedRoute />}>
         <Route element={<AdminLayout />}>

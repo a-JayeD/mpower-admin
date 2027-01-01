@@ -1,7 +1,6 @@
 export const paths = {
   login: '/login',
   forgotPassword: '/forgot-password',
-  resetPassword: '/reset-password',
   dashboard: '/',
   students: '/students',
   student: (id: string) => `/students/${id}`,

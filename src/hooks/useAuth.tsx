@@ -13,7 +13,6 @@ type AuthState =
 interface AuthContextValue {
   state: AuthState;
   admin: Admin | null;
-  isRecovery: boolean;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -22,7 +21,6 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: 'loading' });
-  const [isRecovery, setIsRecovery] = useState(false);
 
   const resolve = useCallback(async (session: Session | null) => {
     if (!session) return setState({ status: 'signed-out' });
@@ -38,8 +36,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true;
     supabase.auth.getSession().then(({ data }) => { if (active) void resolve(data.session); });
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY') setIsRecovery(true);
-      if (event === 'SIGNED_OUT') setIsRecovery(false);
       if (event === 'TOKEN_REFRESHED') return; // admin row unchanged; avoid a query
       // Defer to avoid calling Supabase inside the auth callback (prevents deadlocks).
       setTimeout(() => active && resolve(session), 0);
@@ -61,8 +57,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [resolve]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ state, admin: state.status === 'admin' ? state.admin : null, isRecovery, signOut, refresh }),
-    [state, isRecovery, signOut, refresh],
+    () => ({ state, admin: state.status === 'admin' ? state.admin : null, signOut, refresh }),
+    [state, signOut, refresh],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

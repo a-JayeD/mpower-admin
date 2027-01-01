@@ -4,7 +4,8 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
-import { createClient } from '@supabase/supabase-js';
+import { neon } from '@neondatabase/serverless';
+import { AwsClient } from 'aws4fetch';
 
 export const BUCKETS = ['public-media', 'student-photos'];
 
@@ -19,14 +20,51 @@ function loadEnvFile(file = '.env.restore') {
   }
 }
 
-export function adminClient() {
+function need(...names) {
   loadEnvFile();
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) {
-    fail('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (see .env.restore.example).');
-  }
-  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  const missing = names.filter((n) => !process.env[n]);
+  if (missing.length) fail(`Set ${missing.join(', ')} (see .env.restore.example).`);
+  return names.map((n) => process.env[n]);
+}
+
+/** Neon database, connected as its owner (bypasses Row Level Security). */
+export function database() {
+  const [url] = need('DATABASE_URL');
+  return neon(url);
+}
+
+/** Neon Object Storage (S3-compatible). */
+export function storage() {
+  const [endpoint, accessKeyId, secretAccessKey] = need('STORAGE_ENDPOINT', 'STORAGE_ACCESS_KEY_ID', 'STORAGE_SECRET_ACCESS_KEY');
+  const s3 = new AwsClient({ accessKeyId, secretAccessKey, service: 's3', region: endpoint.match(/\.([a-z]+-[a-z]+-\d)\./)?.[1] ?? 'us-east-1' });
+  const url = (bucket, key = '') => `${endpoint.replace(/\/$/, '')}/${bucket}/${key.split('/').map(encodeURIComponent).join('/')}`;
+  const ok = async (res, what) => {
+    if (!res.ok) throw new Error(`${what}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+    return res;
+  };
+  return {
+    async list(bucket) {
+      const files = [];
+      let token = '';
+      do {
+        const q = `?list-type=2&max-keys=1000${token ? `&continuation-token=${encodeURIComponent(token)}` : ''}`;
+        const xml = await (await ok(await s3.fetch(url(bucket).replace(/\/$/, '') + q), `list ${bucket}`)).text();
+        for (const [, c] of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+          files.push({ path: c.match(/<Key>([\s\S]*?)<\/Key>/)[1].replace(/&amp;/g, '&'), size: Number(c.match(/<Size>(\d+)/)?.[1] ?? -1) });
+        }
+        token = xml.match(/<NextContinuationToken>([\s\S]*?)</)?.[1] ?? '';
+      } while (token);
+      return files;
+    },
+    async get(bucket, key) {
+      return Buffer.from(await (await ok(await s3.fetch(url(bucket, key)), key)).arrayBuffer());
+    },
+    async put(bucket, key, body, contentType) {
+      await ok(await s3.fetch(url(bucket, key), {
+        method: 'PUT', body, headers: { 'Content-Type': contentType, 'Cache-Control': 'public, max-age=31536000, immutable' },
+      }), key);
+    },
+  };
 }
 
 export function parseArgs(argv = process.argv.slice(2)) {
@@ -55,20 +93,4 @@ export function chunk(rows, size = 500) {
   const out = [];
   for (let i = 0; i < rows.length; i += size) out.push(rows.slice(i, i + size));
   return out;
-}
-
-/** Recursively list every file in a bucket as { path, size }. */
-export async function listAllFiles(supabase, bucket, prefix = '') {
-  const files = [];
-  for (let offset = 0; ; offset += 1000) {
-    const { data, error } = await supabase.storage.from(bucket).list(prefix, { limit: 1000, offset, sortBy: { column: 'name', order: 'asc' } });
-    if (error) throw error;
-    for (const item of data) {
-      const path = prefix ? `${prefix}/${item.name}` : item.name;
-      if (item.id === null) files.push(...(await listAllFiles(supabase, bucket, path))); // folder
-      else if (item.name !== '.emptyFolderPlaceholder') files.push({ path, size: item.metadata?.size ?? -1 });
-    }
-    if (data.length < 1000) break;
-  }
-  return files;
 }

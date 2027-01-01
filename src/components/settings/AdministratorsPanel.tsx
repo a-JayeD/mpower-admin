@@ -80,7 +80,7 @@ export function AdministratorsPanel() {
         )}
       <p className="border-t border-line px-4 py-3 text-xs text-slate-500 sm:px-5">
         {isSuper
-          ? 'To add someone: first create their login in Supabase → Authentication → Users (“Add user”), then add them here with the same email.'
+          ? 'To add someone, choose “Add administrator” and give them the password you set. To reset a forgotten password, add the same email again with a new password.'
           : 'Only a super admin can add or remove administrators.'}
       </p>
       <GrantAdminModal open={granting} onClose={() => setGranting(false)} />
@@ -91,14 +91,14 @@ export function AdministratorsPanel() {
 function GrantAdminModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const qc = useQueryClient();
   const { register, handleSubmit, reset, formState: { errors } } = useForm<GrantAdminValues>({ resolver: zodResolver(grantAdminSchema) });
-  useEffect(() => { if (open) reset({ email: '', full_name: '', role: 'admin' }); }, [open, reset]);
+  useEffect(() => { if (open) reset({ email: '', full_name: '', password: '', role: 'admin' }); }, [open, reset]);
   const save = useMutation({
     mutationFn: grantAdmin,
     onSuccess: (a) => { toast.success(`${a.email} can now sign in to the dashboard`); qc.invalidateQueries({ queryKey: ['admins'] }); onClose(); },
   });
   return (
     <Modal open={open} onClose={onClose} busy={save.isPending} title="Add administrator" size="sm"
-      description="The person must already have a login created in Supabase Authentication."
+      description="Creates their login. If the email already has one, its password is replaced."
       footer={<>
         <Button variant="secondary" onClick={onClose} disabled={save.isPending}>Cancel</Button>
         <Button type="submit" form="grant-form" loading={save.isPending}>Give access</Button>
@@ -106,6 +106,9 @@ function GrantAdminModal({ open, onClose }: { open: boolean; onClose: () => void
       <form id="grant-form" onSubmit={handleSubmit((v) => save.mutate(v))} className="space-y-4" noValidate>
         <Field label="Email" required error={errors.email?.message}>
           {(id, d) => <Input id={id} aria-describedby={d} type="email" autoComplete="off" aria-invalid={!!errors.email} {...register('email')} />}
+        </Field>
+        <Field label="Password" required error={errors.password?.message} hint="At least 10 characters with a letter and a number. They can change it after signing in.">
+          {(id, d) => <Input id={id} aria-describedby={d} type="text" autoComplete="off" spellCheck={false} aria-invalid={!!errors.password} {...register('password')} />}
         </Field>
         <Field label="Full name" error={errors.full_name?.message}>{(id, d) => <Input id={id} aria-describedby={d} {...register('full_name')} />}</Field>
         <Field label="Role" hint="Super admins can manage other administrators.">
