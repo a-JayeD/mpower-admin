@@ -234,6 +234,6 @@ The dashboard loads in one database call. Nothing polls in the background, and p
 
 ## Updating the system
 
-- **Code changes:** commit and push to `main`. Render rebuilds and deploys automatically.
+- **Code changes:** commit and push to `main`. then in Render open `mpower-api` and `mpower-admin` and choose **Manual Deploy**. (Automatic deploys need the GitHub account connected to Render.)
 - **Database changes:** add a new numbered file, e.g. `database/migrations/007_….sql`, and apply it with `npm run migrate -- 007_….sql`. Never edit migrations that have already been run on the live project. Keep `src/types/database.ts` in step with any table changes.
 - **Type check:** `npm run typecheck`.
