@@ -49,7 +49,7 @@ export async function handleAuth(ctx: Ctx, path: string): Promise<Response> {
     if (url.searchParams.get('grant_type') === 'password') {
       const email = str(body.email, 200);
       const password = str(body.password, 200);
-      const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
+      const ip = request.headers.get('cf-connecting-ip') ?? request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? 'unknown';
       const r = email && password
         ? await callAuth<SessionResult>(env, 'sign_in', email, password, ip, await sha256(refresh))
         : null;

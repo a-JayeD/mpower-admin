@@ -11,5 +11,5 @@ dist
 backups/
 *.backup.json
 .env.restore
-.dev.vars
-.wrangler
+.env.server
+dist-server

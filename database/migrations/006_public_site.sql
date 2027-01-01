@@ -1,7 +1,7 @@
 -- =====================================================================
 -- 006  What the public website and the server code need
 --   • readable web addresses (slugs)      • About text and map in settings
---   • contact-form flood protection       • admin checks used by /functions
+--   • contact-form flood protection       • admin checks used by /server
 -- =====================================================================
 
 -- ---------- Visitors may read public content (rows filtered by 003) ---

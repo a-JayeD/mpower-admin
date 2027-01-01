@@ -3,9 +3,9 @@
 --
 --  Run files 000 → 006 in order on an empty Neon database.
 --  (There is no 004: photos live in Neon Object Storage, and access to them
---  is checked in functions/storage/, not by SQL policies.)
+--  is checked in server/storage.ts, not by SQL policies.)
 --
---  The server code in /functions connects as the role `gateway`. That role
+--  The API in /server connects as the role `gateway`. That role
 --  can only call the auth.* functions below: it cannot read any table.
 --  Set its password separately (never in this file):
 --      alter role gateway with login password '…';

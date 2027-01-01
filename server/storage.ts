@@ -64,14 +64,8 @@ export async function handleStorage(ctx: Ctx, fullPath: string): Promise<Respons
 
   if (request.method === 'GET' && mode === 'public') {
     if (!rules.public || !validPath(path)) return json({ message: 'File not found' }, 404);
-    // File names are random and never reused, so copies can be kept for a year.
-    const cache = (caches as unknown as { default: Cache }).default;
-    const key = new Request(`${url.origin}${url.pathname}`);
-    const hit = await cache.match(key);
-    if (hit) return hit;
-    const res = await serve(ctx, bucket, path, 'public, max-age=31536000, immutable');
-    if (res.ok) ctx.waitUntil(cache.put(key, res.clone()));
-    return res;
+    // File names are random and never reused, so browsers may keep copies for a year.
+    return serve(ctx, bucket, path, 'public, max-age=31536000, immutable');
   }
 
   if (request.method === 'GET' && mode === 'sign') {
@@ -110,7 +104,6 @@ export async function handleStorage(ctx: Ctx, fullPath: string): Promise<Respons
   if (request.method === 'DELETE' && mode === 'object' && !path) {
     const { prefixes } = await readJson(request);
     const paths = (Array.isArray(prefixes) ? prefixes : []).filter(validPath);
-    // Cloudflare limits how many requests one call may make.
     if (paths.length > 40) throw new HttpError(400, 'too_many_files', 'Delete at most 40 files at a time.');
     const results = await Promise.all(paths.map(async (p) => {
       const res = await s3(env, bucket, p, { method: 'DELETE' });

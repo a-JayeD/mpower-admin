@@ -1,4 +1,4 @@
-/** Secrets are set in Cloudflare Pages → Settings → Variables and Secrets. */
+/** Secrets are set in Render → mpower-api → Environment. */
 export interface Env {
   /** Neon connection string of the restricted `gateway` role. */
   DATABASE_URL: string;
@@ -15,7 +15,6 @@ export interface Ctx {
   env: Env;
   request: Request;
   url: URL;
-  waitUntil(p: Promise<unknown>): void;
 }
 
 export class HttpError extends Error {
@@ -23,7 +22,7 @@ export class HttpError extends Error {
 }
 
 /**
- * The public website calls this API from another address. Open CORS is safe:
+ * The dashboard and the website call this API from other addresses. Open CORS is safe:
  * there are no cookies, and every private request needs a bearer token.
  */
 export const CORS: Record<string, string> = {

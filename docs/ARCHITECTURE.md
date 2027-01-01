@@ -92,7 +92,7 @@ These were tested against a local Postgres with Supabase-style roles. Anon and n
 ### Data flow
 
 ```
-page component ──useQuery/useMutation──► services/*.ts ──supabase-js──► /functions ──► Neon Data API / Object Storage / auth.* functions
+page component ──useQuery/useMutation──► services/*.ts ──supabase-js──► server/ (mpower-api) ──► Neon Data API / Object Storage / auth.* functions
 ```
 
 - **`services/`** is the only place that calls the API. Each function returns typed rows (`types/database.ts`) and throws on error via `unwrap()`.

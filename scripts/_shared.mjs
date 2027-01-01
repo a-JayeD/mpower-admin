@@ -1,6 +1,6 @@
 /**
  * Shared helpers for the local maintenance scripts.
- * These scripts run ONLY on your own computer, never in the browser or on Cloudflare.
+ * These scripts run ONLY on your own computer, never in the browser or on Render.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
