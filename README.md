@@ -131,7 +131,7 @@ If the API's address changes, update the JWKS URL in Neon and `VITE_API_URL` on 
 
 ### Working on the code
 
-`npm run dev` with `VITE_API_URL=https://mpower-api.onrender.com` in `.env.local` edits the interface against the **live** data. `npm run dev:server` runs the API on port 8788, using `.env.server`.
+`npm run dev` with `VITE_API_URL=https://mpower-api-0927.onrender.com` in `.env.local` edits the interface against the **live** data. `npm run dev:server` runs the API on port 8788, using `.env.server`.
 
 ---
 
